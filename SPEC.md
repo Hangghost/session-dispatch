@@ -3,7 +3,7 @@
 ## Purpose
 
 規範「指揮站派工」工作流：一輪對話結束後，把多個下游任務發給獨立的 background session
-或 subagent、追蹤其完成、並收斂回來。單棒交接與簡單平行是同一套規則的較小規模。涵蓋 mission plan 檔的契約、每節點的完成訊號、
+或 subagent、追蹤其完成、並收斂回來。一般的直接派工與多節點 mission 共用同一套規則。涵蓋 mission plan 檔的契約、每節點的完成訊號、
 協調拓樸、派工單的品質下限與收斂義務。
 
 存在理由是**這個形狀原本全靠人工**：人工開 session、開完手動改名、人工貼派工單、人工追
@@ -223,17 +223,68 @@ SHALL NOT 往下搜尋——內文可能引述另一份結果檔的狀態。
 - **WHEN** 某節點的前置為 `abandoned`，且沒有其他節點在進行
 - **THEN** 彙總 SHALL 為 `attention`，SHALL NOT 為 `pending`——這個狀態不會自己解開
 
-### Requirement: Skill 入口 SHALL 依規模分流，SHALL NOT 要求小規模載入完整流程
+### Requirement: Skill 入口 SHALL 自足地完成直接派工
 
-`SKILL.md` SHALL 只承載規模選擇、各規模共用的規則與指令，完整流程 SHALL 放在 `references/` 並於
-需要時才讀。單棒交接 SHALL 能在不建立 mission plan、不使用 worktree 的情況下完成。
+`SKILL.md` SHALL 足以讓派工的 agent 從寫派工單做到收尾，不需要先讀 `references/` 的其他流程文件。
+多層依賴、跨 repo 與計畫檔 SHALL 放在 `references/mission-workflow.md`，需要時才讀。
 
-存在理由是派工的好處之一是縮小每個 session 的上下文；先載入一整套用不到的規則就抵消了它。
+除了權限核准、信任資料夾與需要使用者決定的事，流程 SHALL NOT 要求使用者自己開 session 或轉貼
+內容。背景 session 不可用時的替代做法除外。
 
-#### Scenario: 使用者只要單棒交接
+#### Scenario: 使用者說「派給另一個 session」
 
-- **WHEN** 任務是「前一段做完，後一段交給新的 session」
-- **THEN** 需要讀的 SHALL 只有 `SKILL.md`、最小模式文件與其派工單範本
+- **WHEN** 背景 session 可用，且使用者同意派出
+- **THEN** agent SHALL 自行派出、等待並驗收，使用者 SHALL NOT 需要另開終端機分頁
+
+### Requirement: 直接派出 SHALL 先檢查整批，且產出 SHALL 落在派出方找得到的位置
+
+`send` SHALL 在啟動任何 session 之前檢查整批派工單；任一份有漏段、留有範本空格、沒有寫到結果檔、
+結果檔已存在、或任務尚未收尾時，SHALL 整批不派。
+
+背景 session 在 git repo 裡預設會先移到自己的 worktree 才寫檔。未指定 `--worktree` 時，`send` SHALL
+只對該 session 關閉這個行為，SHALL NOT 修改使用者或專案的設定。指定時，結果檔位置 SHALL 以該
+worktree 推導。
+
+資料夾未受信任時，`send` SHALL 停下並請使用者自行接受信任詢問，SHALL NOT 改寫信任設定。
+
+#### Scenario: 在 git repo 裡派出寫報告的工作
+
+- **WHEN** 未指定 `--worktree`，且目前資料夾在 git repo 裡
+- **THEN** 結果檔 SHALL 出現在派工單旁邊，SHALL NOT 落在 `.claude/worktrees/` 底下
+
+#### Scenario: 一批中有一份不合格
+
+- **WHEN** 派出兩份派工單，其中一份缺「邊界」段
+- **THEN** SHALL NOT 啟動任何 session
+
+### Requirement: 等待 SHALL 看得出 session 停下的原因
+
+`wait` SHALL 以結果檔為準，沒有結果檔時才看 session 狀態。session 在等權限或等回答時 SHALL 為
+`blocked` 並給出 `claude attach` 指令；session 已結束、出錯或消失而沒有結果檔時 SHALL 為
+`unavailable`，SHALL NOT 顯示成還在進行。
+
+查不到 session 狀態時 SHALL 退回只看結果檔，SHALL NOT 據此判定 session 已消失。
+
+#### Scenario: worker 卡在權限詢問
+
+- **WHEN** 派出的 session 停在權限詢問，還沒有寫結果檔
+- **THEN** `wait` SHALL 結束並指名該任務在等權限核准
+
+#### Scenario: session 結束但沒有寫結果檔
+
+- **WHEN** session 狀態為 `done`，而結果檔不存在
+- **THEN** 該任務 SHALL 為 `unavailable`
+
+### Requirement: 續做 SHALL 接回同一個 session，收尾 SHALL NOT 丟棄未保存的工作
+
+`resume` SHALL 接回原本的 session，舊結果檔 SHALL 改名留存。`close` SHALL 拒絕收掉未完成的任務，
+除非明確指定。worktree 裡的結果檔 SHALL 先搬回派工單旁邊；Claude Code 因未提交或未推送的內容而
+拒絕移除時，SHALL 轉述原因，SHALL NOT 自動加上丟棄選項。
+
+#### Scenario: worktree 有未推送的 commit
+
+- **WHEN** 對一個 `--worktree` 任務執行 `close`，其 commit 尚未推送
+- **THEN** session 與 worktree SHALL 保留，指令 SHALL 以「需要處理」結束並顯示原因
 
 ### Requirement: Worker 產物 SHALL 落於 worker 寫得到的位置，SHALL NOT 落於 mission 目錄
 

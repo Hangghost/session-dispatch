@@ -12,25 +12,34 @@ problems that start *after* that:
 - **Can workers talk to each other?** (they can ring the doorbell; they can't pass the task definition)
 - **What happens when the work comes back?** (list five things to report, skim only the conclusion, and next time nobody reports carefully)
 
-## Start with the smallest size that fits
+## What using it looks like
 
-| Your situation | Size | Read |
-|---|---|---|
-| One stage is done; the next should go to a clean session | **Minimal** — one brief, one new session, one result file | [`minimal-mode.md`](references/minimal-mode.md) |
-| The same stage splits into 2–4 parts, merged at the end | **Parallel** — a table of parts, one writer per file | plus [`parallel-mode.md`](references/parallel-mode.md) |
-| Dependencies between nodes, code changes in separate worktrees, another repo | **Mission** — everything below | [`mission-workflow.md`](references/mission-workflow.md) |
+Tell your agent *"dispatch the slides to another session"*. It writes the brief, shows you
+the batch once, launches the background session, waits, checks the output, and reports
+back. You don't open tabs or paste anything.
 
-`SKILL.md` is a short router, so an agent that only needs a single handoff never loads the
-full workflow. Minimal mode needs no plan, no worktree, and no Python.
+```bash
+python dispatch.py send handoff/slides.brief.md   # lint, then launch in the background
+python dispatch.py wait                           # 0: all done · 4: someone needs you
+python dispatch.py resume slides                  # same session continues after a decision
+python dispatch.py close                          # stop and clean up; outputs stay
+```
+
+`SKILL.md` is the whole flow for everyday dispatching. Multi-level dependencies, other
+repositories and plan files live in
+[`mission-workflow.md`](references/mission-workflow.md), loaded only when needed.
+
+Three things the script handles because they fail silently by hand:
+
+- In a git repo, a background session moves into its own worktree before writing, so its
+  output lands where you aren't looking. `send` turns that off for that one session, or
+  tracks the worktree when you pass `--worktree`.
+- A worker stuck on a permission prompt looks the same as one still working. `wait` names it.
+- A result file left over from the last run makes a new task look finished. `send` refuses.
 
 A worker ends by writing a result file whose **first line** is `status: done` or
 `status: blocked`. File existence alone can't tell "finished" from "stopped to ask you
 something".
-
-```bash
-python -m session_dispatch check --wait part1.result.md part2.result.md
-# exit 0: all done · 3: still running · 4: needs attention
-```
 
 ## Why the completion signal is the core
 
@@ -169,7 +178,25 @@ wrong.
 
 ## Install
 
-The skill itself is `SKILL.md`; installation depends on your agent:
+The easiest way, on any OS and shell, is to ask Claude Code:
+
+> Clone https://github.com/Hangghost/session-dispatch into the `skills/session-dispatch`
+> folder of my Claude Code user config directory, then confirm `SKILL.md` is there.
+
+Or run it yourself:
+
+| Shell | Command |
+|---|---|
+| macOS, Linux | `git clone https://github.com/Hangghost/session-dispatch ~/.claude/skills/session-dispatch` |
+| Windows PowerShell | `git clone https://github.com/Hangghost/session-dispatch "$env:USERPROFILE\.claude\skills\session-dispatch"` |
+| Windows cmd | `git clone https://github.com/Hangghost/session-dispatch "%USERPROFILE%\.claude\skills\session-dispatch"` |
+
+If you set `CLAUDE_CONFIG_DIR`, use `skills` inside that folder instead.
+
+**Then restart Claude Code and type `/session-dispatch`. It must show up in the menu.** If it
+doesn't, nothing fails visibly: asking to dispatch quietly falls back to built-in subagents.
+
+Working from a clone elsewhere, or using another agent:
 
 ```bash
 # Claude Code — symlink into ~/.claude/skills/
@@ -183,7 +210,7 @@ The Python primitives are dependency-free, standard library only:
 
 ```bash
 pip install -e .          # or just copy session_dispatch/ into your project
-pytest                    # 122 tests
+pytest                    # 151 tests
 ```
 
 ### Versioning
@@ -261,12 +288,11 @@ being the same head*, which has nothing to do with running at the same time.
 
 | File | Contents |
 |---|---|
-| `SKILL.md` | Router: pick a size, plus the rules every size shares |
-| `references/minimal-mode.md` | Single handoff to a clean session |
-| `references/parallel-mode.md` | Splitting one stage across sessions, then merging |
-| `references/mission-workflow.md` | The full workflow: planning, briefs, dispatch, star topology, degradation, convergence, and an anti-rationalization table |
-| `references/brief.minimal.md` | Brief template for the minimal and parallel modes |
-| `SPEC.md` | 28 normative clauses (SHALL / SHALL NOT), each with testable scenarios |
+| `SKILL.md` | Everyday dispatching, start to finish |
+| `dispatch.py` | Entry point; runs without installing |
+| `references/mission-workflow.md` | Larger missions: planning, briefs, dispatch, star topology, degradation, convergence, and an anti-rationalization table |
+| `references/brief.task.md` | Brief template for everyday dispatching |
+| `SPEC.md` | 31 normative clauses (SHALL / SHALL NOT), each with testable scenarios |
 | `references/brief.template.md` | The brief template — canonical, pinned by a test that feeds it verbatim to the linter |
 | `references/cross-repo.md` | Playbook for dispatching a worker into a *different* repository |
 | `references/incidents.md` | Where each clause came from — the real run that produced it |

@@ -194,6 +194,26 @@ def enumerate_live_sessions() -> SessionRoster:
     return SessionRoster(available=True, sessions=sessions, covers_interactive=saw_kind)
 
 
+def enumerate_background_sessions() -> Optional[dict[str, dict]]:
+    """背景 session 的原始條目，以短 id 為鍵；查不到回 ``None``（不是空 dict）。
+
+    帶 ``--all``：process 已結束的 session 也要看得到，才分得出「做完了」與「不見了」。
+    """
+    binary = _resolve_claude_bin()
+    if binary is None:
+        return None
+    try:
+        got = subprocess.run(
+            [binary, "agents", "--json", "--all"], capture_output=True, timeout=20
+        )
+        data = json.loads(got.stdout.decode("utf-8", errors="replace"))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if got.returncode != 0 or not isinstance(data, list):
+        return None
+    return {str(e["id"]): e for e in data if isinstance(e, dict) and e.get("id")}
+
+
 def taken_names(roster: SessionRoster) -> set[str]:
     """roster 中已被佔用的 session 名稱集合。
 
