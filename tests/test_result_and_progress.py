@@ -188,8 +188,8 @@ def test_each_unmarked_premise_is_reported_separately():
     assert len(found) == 2
 
 
-def test_minimal_template_passes_lint_verbatim():
-    text = (REPO_ROOT / "references" / "brief.minimal.md").read_text(encoding="utf-8")
+def test_task_template_passes_lint_verbatim():
+    text = (REPO_ROOT / "references" / "brief.task.md").read_text(encoding="utf-8")
     assert mp.lint_brief(text) == []
 
 
@@ -279,7 +279,7 @@ def test_progress_json(tmp_path, capsys):
 
 
 def test_lint_command(tmp_path):
-    assert main(["lint", str(REPO_ROOT / "references" / "brief.minimal.md")]) == 0
+    assert main(["lint", str(REPO_ROOT / "references" / "brief.task.md")]) == 0
     empty = tmp_path / "x.md"
     empty.write_text("做一下\n", encoding="utf-8")
     assert main(["lint", str(empty)]) == 4

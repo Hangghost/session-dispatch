@@ -11,22 +11,26 @@
 - **Worker 之間可以相互溝通嗎？**（可以敲門示意，但不能傳遞任務定義）
 - **當工作收回時會發生什麼事？**（列了五項要求回報，最後卻只掃一眼結論——下次就再也沒人會認真回報了）
 
-## 先選最小的夠用規模
+## 用起來是什麼樣子
 
-| 你的情況 | 規模 | 讀這份 |
-|---|---|---|
-| 一段工作做完，後面一段想交給乾淨的 Session | **最小模式**：一份派工單、一個新 Session、一個結果檔 | [`minimal-mode.md`](references/minimal-mode.md) |
-| 同一段工作可以切成 2～4 份，最後合併 | **平行模式**：一張任務表，一個檔案只有一個 Session 寫 | 再加 [`parallel-mode.md`](references/parallel-mode.md) |
-| 節點之間有依賴、要在各自的 worktree 改程式碼、或跨 repo | **完整 mission**：以下全部 | [`mission-workflow.md`](references/mission-workflow.md) |
-
-`SKILL.md` 只是短入口，只需要單棒交接的 Agent 不會載入完整流程。最小模式不需要 plan、worktree，也不需要 Python。
-
-Worker 結束前寫一份結果檔，**第一行**是 `status: done` 或 `status: blocked`。只看檔案存不存在，分不出「做完了」和「停下來等你決定」。
+跟你的 Agent 說「把簡報派給另一個 session」。它會寫派工單、把整批給你看一次、在背景開 Session、等結果、驗收，然後回報。你不用自己開分頁，也不用轉貼。
 
 ```bash
-python -m session_dispatch check --wait part1.result.md part2.result.md
-# 退出碼 0：全部完成；3：還在進行；4：需要處理
+python dispatch.py send handoff/slides.brief.md   # 檢查後在背景派出
+python dispatch.py wait                           # 0：全部完成；4：有人需要處理
+python dispatch.py resume slides                  # 做完決定，同一個 Session 接著做
+python dispatch.py close                          # 收尾，產出會留著
 ```
+
+平常的派工只要 `SKILL.md`。多層依賴、跨 repo 與計畫檔放在 [`mission-workflow.md`](references/mission-workflow.md)，需要時才載入。
+
+有三件事手動做容易默默出錯，所以交給腳本：
+
+- 在 git repo 裡，背景 Session 會先移到自己的 worktree 才寫檔，產出落在你沒在看的地方。`send` 只對那個 Session 關掉這個行為；加 `--worktree` 時則會追蹤到該 worktree。
+- Worker 卡在權限詢問時，看起來跟還在做一樣。`wait` 會指名是誰在等你。
+- 上一輪留下的結果檔會讓新任務看起來已經完成。`send` 會拒絕派出。
+
+Worker 結束前寫一份結果檔，**第一行**是 `status: done` 或 `status: blocked`。只看檔案存不存在，分不出「做完了」和「停下來等你決定」。
 
 ## 為什麼「完成訊號」是整個機制的核心？
 
@@ -144,7 +148,7 @@ Python 底層邏輯零外部套件依賴，完全使用標準函式庫：
 
 ```bash
 pip install -e .          # 或直接將 session_dispatch/ 目錄複製進你的專案中
-pytest                    # 包含 122 個測試案例
+pytest                    # 包含 151 個測試案例
 ```
 
 ### 版號與發布
@@ -209,12 +213,11 @@ git log v0.1.0..v0.2.0    # 兩版之間的變更
 
 | 檔案 | 內容說明 |
 |---|---|
-| `SKILL.md` | 入口：選擇規模，以及各規模共用的規則 |
-| `references/minimal-mode.md` | 單棒交接給乾淨的 Session |
-| `references/parallel-mode.md` | 把一段工作切給多個 Session，最後合併 |
-| `references/brief.minimal.md` | 最小與平行模式用的派工單範本 |
-| `references/mission-workflow.md` | 完整工作流：包含規劃、派工單撰寫、發派機制、星狀拓樸 (Star topology)、降級處理、結果收斂與反合理化對照表 |
-| `SPEC.md` | 28 條規範性條文（SHALL / SHALL NOT），每條均附帶可測試的情境 (Scenarios) |
+| `SKILL.md` | 平常的派工，從頭到尾 |
+| `dispatch.py` | 不用安裝就能執行的入口 |
+| `references/brief.task.md` | 平常派工用的派工單範本 |
+| `references/mission-workflow.md` | 較大規模的 mission：包含規劃、派工單撰寫、發派機制、星狀拓樸 (Star topology)、降級處理、結果收斂與反合理化對照表 |
+| `SPEC.md` | 31 條規範性條文（SHALL / SHALL NOT），每條均附帶可測試的情境 (Scenarios) |
 | `references/brief.template.md` | 派工單模板（標準版本，由單元測試釘住並直接餵給 Linter 驗證） |
 | `references/cross-repo.md` | 把 worker 派到**另一個 repo** 時的完整 playbook |
 | `references/incidents.md` | 每條規約的實測來源——當時發生什麼、為什麼那條擋得住 |

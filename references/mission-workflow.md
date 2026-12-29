@@ -1,7 +1,6 @@
 # 完整 mission 工作流
 
-> 只有單棒交接或 2～4 段平行時不需要這份，見 `references/minimal-mode.md` 與
-> `references/parallel-mode.md`。文中路徑皆以 skill 根目錄為基準。
+> 一般的派工用 `SKILL.md` 就好。需要多層依賴、跨 repo 或計畫檔時才讀這份。文中路徑皆以 skill 根目錄為基準。
 
 把「一輪討論結束 → 發出 N 個下游任務 → 收回來」變成可重複執行的工作流。
 
@@ -572,7 +571,7 @@ plan-only）。它逐節點回 `disposed` / `pending` / `unavailable` 三態、�
 ## Cross-references
 
 - `SPEC.md` — 規範性條文 SSOT
-- `references/minimal-mode.md`、`references/parallel-mode.md` — 較小規模的做法
+- `SKILL.md` — 一般的直接派工
 - `references/brief.template.md` — 派工單模板（canonical，由測試釘住）
 - `references/cross-repo.md` — worker 在別的 repo 時的完整 playbook（兩個錨點、隔離安排、訊號形態）
 - `references/incidents.md` — 各條文的實測來源（條文 → 當時發生什麼 → 為什麼那條擋得住）
