@@ -12,6 +12,26 @@ problems that start *after* that:
 - **Can workers talk to each other?** (they can ring the doorbell; they can't pass the task definition)
 - **What happens when the work comes back?** (list five things to report, skim only the conclusion, and next time nobody reports carefully)
 
+## Start with the smallest size that fits
+
+| Your situation | Size | Read |
+|---|---|---|
+| One stage is done; the next should go to a clean session | **Minimal** — one brief, one new session, one result file | [`minimal-mode.md`](references/minimal-mode.md) |
+| The same stage splits into 2–4 parts, merged at the end | **Parallel** — a table of parts, one writer per file | plus [`parallel-mode.md`](references/parallel-mode.md) |
+| Dependencies between nodes, code changes in separate worktrees, another repo | **Mission** — everything below | [`mission-workflow.md`](references/mission-workflow.md) |
+
+`SKILL.md` is a short router, so an agent that only needs a single handoff never loads the
+full workflow. Minimal mode needs no plan, no worktree, and no Python.
+
+A worker ends by writing a result file whose **first line** is `status: done` or
+`status: blocked`. File existence alone can't tell "finished" from "stopped to ask you
+something".
+
+```bash
+python -m session_dispatch check --wait part1.result.md part2.result.md
+# exit 0: all done · 3: still running · 4: needs attention
+```
+
 ## Why the completion signal is the core
 
 The very first real run hit this: a worker messaged *"done"*, the plan said pending,
@@ -21,7 +41,8 @@ It wasn't lying. It sincerely believed it had finished. The artifact just landed
 somewhere the dispatcher couldn't see.
 
 So every node declares a `done_signal`: a shell command whose exit code 0 is the
-**only** authority on completion.
+**only** authority on completion. (Or a `result_file`, judged by its first line. It never
+goes through a shell, so prefer it on Windows.)
 
 ```python
 from session_dispatch import MissionNode
@@ -62,7 +83,7 @@ it can generate cheaply, and yours arrives carrying "might be wrong" risk.
 
 | # | Component | Observable evidence |
 |---|---|---|
-| 1 | Verified premises carry a verification action | Every claim you want believed ships with a near-zero-cost re-check command |
+| 1 | Premises state their evidence level | Each one is marked as run (command and output), read (`file:line`), hearsay, or inference |
 | 2 | Clues and instructions are marked apart | Open-ended sections explicitly say "this is not an instruction" |
 | 3 | Judgments written as overridable defaults | Leaning + reasoning + explicit permission to overturn |
 | 4 | Boundaries say who holds what | Parallel sessions, branch ownership, files that are off limits |
@@ -77,11 +98,11 @@ from scratch, so it reports the status quo instead of arguing with you.
 ### Mechanical floor
 
 ```bash
-python3 -c "from session_dispatch import lint_brief; import sys; print(lint_brief(open(sys.argv[1]).read()))" brief.md
+python -m session_dispatch lint brief.md
 ```
 
-`lint_brief()` catches **structural omissions** — a whole section missing, a premises
-section with no verification command, a report item with no stated purpose. Absent
+`lint_brief()` catches **structural omissions** — a whole section missing, a
+premise with no evidence level, a report item with no stated purpose. Absent
 sections and present-but-incomplete sections produce *different* messages, because your
 next action differs (add a section vs. fill one in).
 
@@ -162,7 +183,7 @@ The Python primitives are dependency-free, standard library only:
 
 ```bash
 pip install -e .          # or just copy session_dispatch/ into your project
-pytest                    # 68 tests
+pytest                    # 122 tests
 ```
 
 ### Versioning
@@ -240,8 +261,12 @@ being the same head*, which has nothing to do with running at the same time.
 
 | File | Contents |
 |---|---|
-| `SKILL.md` | The full workflow: planning, briefs, dispatch, star topology, degradation, convergence, and an anti-rationalization table |
-| `SPEC.md` | 25 normative clauses (SHALL / SHALL NOT), each with testable scenarios |
+| `SKILL.md` | Router: pick a size, plus the rules every size shares |
+| `references/minimal-mode.md` | Single handoff to a clean session |
+| `references/parallel-mode.md` | Splitting one stage across sessions, then merging |
+| `references/mission-workflow.md` | The full workflow: planning, briefs, dispatch, star topology, degradation, convergence, and an anti-rationalization table |
+| `references/brief.minimal.md` | Brief template for the minimal and parallel modes |
+| `SPEC.md` | 28 normative clauses (SHALL / SHALL NOT), each with testable scenarios |
 | `references/brief.template.md` | The brief template — canonical, pinned by a test that feeds it verbatim to the linter |
 | `references/cross-repo.md` | Playbook for dispatching a worker into a *different* repository |
 | `references/incidents.md` | Where each clause came from — the real run that produced it |

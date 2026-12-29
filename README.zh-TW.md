@@ -11,13 +11,30 @@
 - **Worker 之間可以相互溝通嗎？**（可以敲門示意，但不能傳遞任務定義）
 - **當工作收回時會發生什麼事？**（列了五項要求回報，最後卻只掃一眼結論——下次就再也沒人會認真回報了）
 
+## 先選最小的夠用規模
+
+| 你的情況 | 規模 | 讀這份 |
+|---|---|---|
+| 一段工作做完，後面一段想交給乾淨的 Session | **最小模式**：一份派工單、一個新 Session、一個結果檔 | [`minimal-mode.md`](references/minimal-mode.md) |
+| 同一段工作可以切成 2～4 份，最後合併 | **平行模式**：一張任務表，一個檔案只有一個 Session 寫 | 再加 [`parallel-mode.md`](references/parallel-mode.md) |
+| 節點之間有依賴、要在各自的 worktree 改程式碼、或跨 repo | **完整 mission**：以下全部 | [`mission-workflow.md`](references/mission-workflow.md) |
+
+`SKILL.md` 只是短入口，只需要單棒交接的 Agent 不會載入完整流程。最小模式不需要 plan、worktree，也不需要 Python。
+
+Worker 結束前寫一份結果檔，**第一行**是 `status: done` 或 `status: blocked`。只看檔案存不存在，分不出「做完了」和「停下來等你決定」。
+
+```bash
+python -m session_dispatch check --wait part1.result.md part2.result.md
+# 退出碼 0：全部完成；3：還在進行；4：需要處理
+```
+
 ## 為什麼「完成訊號」是整個機制的核心？
 
 在第一次真實測試時就踩到了這個坑：一個 Worker 發訊息說「做完了 (*done*)」，計畫狀態顯示為 *pending*，而產出檔案**確實存在——只是被放在 Worker 自己的 Git worktree 裡**。
 
 它並沒有說謊，它真心認為自己完成任務了。產出物只是落在了發派端 (Dispatcher) 看不到的地方而已。
 
-因此，每個節點都必須宣告一個 `done_signal`：這是一條 Shell 指令，**唯一的**完成判定標準就是該指令的 Exit code 為 0。
+因此，每個節點都必須宣告一個 `done_signal`：這是一條 Shell 指令，**唯一的**完成判定標準就是該指令的 Exit code 為 0。（也可以改宣告 `result_file`，以檔案第一行判定。它不經過 Shell，在 Windows 上建議用這個。）
 
 ```python
 from session_dispatch import MissionNode
@@ -48,7 +65,7 @@ Agent 的 Context 擁有兩個與人類完全相反的特性：
 
 | # | 元件 | 可觀察的證據 |
 |---|---|---|
-| 1 | 已查證的前提需附帶驗證動作 | 任何希望下游採信的主意或主張，都應附上一條執行成本接近零的複查指令 |
+| 1 | 前提要標明證據等級 | 每條標其一：實跑（指令與輸出）、讀碼（`檔名:行號`）、轉述、推論 |
 | 2 | 線索與指令必須明確劃分 | 開放性的討論區段需顯式標註「這不是指令」 |
 | 3 | 將判斷寫成「可被推翻的預設值」 | 附上傾向 + 推理過程 + 顯式授權下游推翻此結論 |
 | 4 | 明確界定資源與邊界權屬 | 列出並行 Session、分支擁有權、禁止動用的檔案區段 |
@@ -59,10 +76,10 @@ Agent 的 Context 擁有兩個與人類完全相反的特性：
 ### 機械化的底線檢查 (Linter)
 
 ```bash
-python3 -c "from session_dispatch import lint_brief; import sys; print(lint_brief(open(sys.argv[1]).read()))" brief.md
+python -m session_dispatch lint brief.md
 ```
 
-`lint_brief()` 用來捕捉**結構性遺漏**——例如整段缺席、前提段落沒有附驗證指令、或是回報項目沒寫明用途。段落完全缺失與段落存在但內容不完整，會產生*不同*的提示訊息，因為你下一步的動作不同（補充缺少的段落 vs. 填滿既有段落）。
+`lint_brief()` 用來捕捉**結構性遺漏**——例如整段缺席、前提沒有標證據等級、或是回報項目沒寫明用途。段落完全缺失與段落存在但內容不完整，會產生*不同*的提示訊息，因為你下一步的動作不同（補充缺少的段落 vs. 填滿既有段落）。
 
 但它**不會**檢查內容是否實質為空——例如將回報用途寫成 `(作為參考)` 也會通過測試。因此**通過檢查（綠燈）不代表這是一份合格的派工單**：綠燈僅代表結構*存在*，無法保證內容*正確*。
 
@@ -127,7 +144,7 @@ Python 底層邏輯零外部套件依賴，完全使用標準函式庫：
 
 ```bash
 pip install -e .          # 或直接將 session_dispatch/ 目錄複製進你的專案中
-pytest                    # 包含 68 個測試案例
+pytest                    # 包含 122 個測試案例
 ```
 
 ### 版號與發布
@@ -192,8 +209,12 @@ git log v0.1.0..v0.2.0    # 兩版之間的變更
 
 | 檔案 | 內容說明 |
 |---|---|
-| `SKILL.md` | 完整工作流：包含規劃、派工單撰寫、發派機制、星狀拓樸 (Star topology)、降級處理、結果收斂與反合理化對照表 |
-| `SPEC.md` | 25 條規範性條文（SHALL / SHALL NOT），每條均附帶可測試的情境 (Scenarios) |
+| `SKILL.md` | 入口：選擇規模，以及各規模共用的規則 |
+| `references/minimal-mode.md` | 單棒交接給乾淨的 Session |
+| `references/parallel-mode.md` | 把一段工作切給多個 Session，最後合併 |
+| `references/brief.minimal.md` | 最小與平行模式用的派工單範本 |
+| `references/mission-workflow.md` | 完整工作流：包含規劃、派工單撰寫、發派機制、星狀拓樸 (Star topology)、降級處理、結果收斂與反合理化對照表 |
+| `SPEC.md` | 28 條規範性條文（SHALL / SHALL NOT），每條均附帶可測試的情境 (Scenarios) |
 | `references/brief.template.md` | 派工單模板（標準版本，由單元測試釘住並直接餵給 Linter 驗證） |
 | `references/cross-repo.md` | 把 worker 派到**另一個 repo** 時的完整 playbook |
 | `references/incidents.md` | 每條規約的實測來源——當時發生什麼、為什麼那條擋得住 |

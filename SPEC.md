@@ -3,7 +3,7 @@
 ## Purpose
 
 規範「指揮站派工」工作流：一輪對話結束後，把多個下游任務發給獨立的 background session
-或 subagent、追蹤其完成、並收斂回來。涵蓋 mission plan 檔的契約、每節點的完成訊號、
+或 subagent、追蹤其完成、並收斂回來。單棒交接與簡單平行是同一套規則的較小規模。涵蓋 mission plan 檔的契約、每節點的完成訊號、
 協調拓樸、派工單的品質下限與收斂義務。
 
 存在理由是**這個形狀原本全靠人工**：人工開 session、開完手動改名、人工貼派工單、人工追
@@ -104,12 +104,18 @@ worktree 的寫入隔離、以名稱定址的訊息通道、獨立的分支與 w
 
 ### Requirement: 每個 session 節點 SHALL 宣告 deterministic 完成訊號，無法宣告者不得派工
 
-每個 `session` 節點 SHALL 宣告一個 `done_signal`：一條可執行、以退出碼為結論的指令。指揮站
-SHALL 以此作為節點完成的**唯一權威判定**。
+每個 `session` 節點 SHALL 以下列**其中一種**方式宣告完成訊號，指揮站 SHALL 以此作為節點完成的
+**唯一權威判定**：
+
+- `done_signal`：一條可執行、以退出碼為結論的指令
+- `result_file`：結果檔的絕對路徑，以其第一行狀態為結論（見「結果檔第一行 SHALL 為狀態行」）
+
+同時宣告兩者 SHALL 於建構期被拒絕——兩個權威不一致時，沒有依據判斷該信哪一個。以下條文中的
+`done_signal`，除非談的是 shell 指令本身，皆同時適用於 `result_file`。
 
 worker 的自我宣告（訊息、口頭回報）SHALL NOT 作為完成判定依據；它至多作為喚醒指揮站的訊號。
 
-**無法宣告 `done_signal` 的 `session` 節點 SHALL NOT 被派工。** 無法用一行指令描述「怎樣算
+**兩者都無法宣告的 `session` 節點 SHALL NOT 被派工。** 無法用一行指令描述「怎樣算
 做完」代表任務定義尚未收斂，此時正確動作是繼續討論而非派工。
 
 **空的 `done_signal` SHALL NOT 被求值。** shell 對空字串命令回退出碼 0，照常求值會把「未宣告
@@ -131,10 +137,19 @@ worker 的自我宣告（訊息、口頭回報）SHALL NOT 作為完成判定依
 - **WHEN** 某節點的 `done_signal` 為空字串或僅含空白
 - **THEN** 求值 SHALL 回 `pending` 並註明未宣告訊號，SHALL NOT 因 shell 回 0 而判為 `done`
 
-### Requirement: 訊號求值 SHALL 為三態，求值失敗 SHALL NOT 併入未完成
+#### Scenario: 同時宣告兩種完成訊號
 
-`evaluate_signal()` SHALL 回 `done` / `pending` / `unavailable` 三態。指令本身跑不起來（逾時、
-OSError）SHALL 回 `unavailable` 並附原因，SHALL NOT 併入 `pending`。
+- **WHEN** 某節點同時帶有 `done_signal` 與 `result_file`
+- **THEN** SHALL 於建構期拒絕並說明只能擇一
+
+### Requirement: 求值失敗與停下等決定 SHALL NOT 併入未完成
+
+`evaluate_signal()` 對 `done_signal` SHALL 回 `done` / `pending` / `unavailable` 三態；對
+`result_file` 另有第四態 `blocked`（worker 停下來等決定）。指令本身跑不起來（逾時、OSError）
+SHALL 回 `unavailable` 並附原因，SHALL NOT 併入 `pending`。
+
+在 Windows 上，`done_signal` 由 `cmd.exe` 執行，而它對找不到的指令回退出碼 1，與「檢查為否」同形。
+求值失敗且訊號用到 `cmd.exe` 找不到的指令時，SHALL 回 `unavailable` 並指名該指令。
 
 呈現層 SHALL 單獨列出 `unavailable` 節點，SHALL NOT 把它渲染成任一側——把「這條指令跑不起來」
 渲染成「還沒做完」，會讓指揮站永遠等一個不會到來的完成。
@@ -151,6 +166,74 @@ OSError）SHALL 回 `unavailable` 並附原因，SHALL NOT 併入 `pending`。
 
 - **WHEN** 對含 `subagent` 節點的 mission 執行 `evaluate_all()`
 - **THEN** 該節點 SHALL NOT 被執行訊號求值，其結果 SHALL NOT 為 `unavailable`
+
+#### Scenario: 寫給 bash 的訊號在 Windows 上求值
+
+- **WHEN** `done_signal` 為 `test -f <path>`，而該機的 `cmd.exe` 找不到 `test`
+- **THEN** 求值結果 SHALL 為 `unavailable` 並指名 `test`，SHALL NOT 為 `pending`
+
+### Requirement: 結果檔第一行 SHALL 為狀態行
+
+worker 的結果檔第一行 SHALL 為 `status: done` 或 `status: blocked`。判定 SHALL 只看第一行，
+SHALL NOT 往下搜尋——內文可能引述另一份結果檔的狀態。
+
+判定 SHALL 區分：檔案不存在或為空（`pending`）、`done`、`blocked`、以及有內容但第一行不是認得的
+狀態行（`unavailable`）。最後一種 SHALL NOT 被當成完成，也 SHALL NOT 被當成還在進行。
+
+判定 SHALL NOT 依賴 shell，使同一份宣告在 Windows、macOS、Linux 上行為相同。
+
+**派出前結果檔 SHALL 不存在。** 上一輪留下的結果檔會讓節點一派出就被判成完成；
+`dispatch_plan()` SHALL 以 `stale_result` 揭露此情況。
+
+存在理由是「檔案存在」分不出做完與停下：兩者都會留下一份回報，而把停下來等決定的 worker 當成
+做完，下游會拿著半成品開工。
+
+#### Scenario: worker 停下來等決定
+
+- **WHEN** 結果檔第一行為 `status: blocked`
+- **THEN** 結果 SHALL 為 `blocked` 並帶出其後第一行非標題內容，SHALL NOT 放行下游節點
+
+#### Scenario: 結果檔沒有狀態行
+
+- **WHEN** 結果檔有內容，但第一行是一般文字，第三行才出現 `status: done`
+- **THEN** 結果 SHALL 為 `unavailable`，SHALL NOT 為 `done`
+
+#### Scenario: 派出前已有結果檔
+
+- **WHEN** 對某節點請求 dispatch 事實，而其 `result_file` 已經存在
+- **THEN** `stale_result` SHALL 為真，指揮站 SHALL 先移開舊檔再派出
+
+### Requirement: 進度彙總 SHALL 區分「繼續等」與「需要處理」
+
+`progress` 與 `check` 指令 SHALL 把多個節點收成 `done` / `pending` / `attention` 三態，並以不同
+退出碼表示（0 / 3 / 4）。**只有 `pending` 代表繼續等。**
+
+下列任一情況 SHALL 為 `attention`，SHALL NOT 因其他節點仍在進行而延後呈現：有節點 `blocked`、有
+節點 `unavailable`、有節點可以派出、或沒有任何節點在進行卻仍有節點在等前置。
+
+輪詢 SHALL NOT 設逾時，理由見「無 messaging 環境下的行為」。
+
+#### Scenario: 一個節點停下、另一個還在跑
+
+- **WHEN** 兩個平行節點中，一個為 `blocked`、另一個為 `pending`
+- **THEN** 彙總 SHALL 為 `attention`，等待中的指令 SHALL 結束並列出兩個節點的狀態
+
+#### Scenario: 前置被放棄
+
+- **WHEN** 某節點的前置為 `abandoned`，且沒有其他節點在進行
+- **THEN** 彙總 SHALL 為 `attention`，SHALL NOT 為 `pending`——這個狀態不會自己解開
+
+### Requirement: Skill 入口 SHALL 依規模分流，SHALL NOT 要求小規模載入完整流程
+
+`SKILL.md` SHALL 只承載規模選擇、各規模共用的規則與指令，完整流程 SHALL 放在 `references/` 並於
+需要時才讀。單棒交接 SHALL 能在不建立 mission plan、不使用 worktree 的情況下完成。
+
+存在理由是派工的好處之一是縮小每個 session 的上下文；先載入一整套用不到的規則就抵消了它。
+
+#### Scenario: 使用者只要單棒交接
+
+- **WHEN** 任務是「前一段做完，後一段交給新的 session」
+- **THEN** 需要讀的 SHALL 只有 `SKILL.md`、最小模式文件與其派工單範本
 
 ### Requirement: Worker 產物 SHALL 落於 worker 寫得到的位置，SHALL NOT 落於 mission 目錄
 
@@ -265,14 +348,15 @@ worker 轉述必然失真並夾帶轉述者自身的實作細節。
 
 派工單 SHALL 通過下列五項檢查，缺任一項 SHALL NOT 送出：
 
-1. **已查證的前提附帶驗證動作** — 每條要求下游採信的斷言，SHALL 附一條成本近乎零的複查指令
+1. **已查證的前提逐條標明證據等級** — 每條 SHALL 標其一：實跑（指令與實得輸出）、讀碼（檔名與
+   行號）、轉述（出處）、推論。沒跑過的 SHALL NOT 寫成實跑
 2. **線索與指令分開標示** — 開放性線索 SHALL 顯式標明「不是指令」，避免被當成祈使句執行
 3. **判斷寫成可推翻的預設值** — 指揮站的傾向 SHALL 附理由並顯式授權下游推翻
 4. **邊界描述誰握著什麼** — SHALL 寫並行 session、分支佔用、不可動的檔案，SHALL NOT 以限制
    解法代替
 5. **每個回報項附用途** — SHALL 說明該回報要拿去做什麼，使下游知道該答到多細
 
-檢查 SHALL 針對可觀察的證據（有無驗證指令、有無標示、有無用途說明），SHALL NOT 退化為「有無
+檢查 SHALL 針對可觀察的證據（有無證據等級、有無標示、有無用途說明），SHALL NOT 退化為「有無
 對應標題」。
 
 結構性遺漏 SHALL 由機械檢查兜底（`lint_brief()`），使「整段忘了寫」從靠自律變為會紅燈。該
@@ -292,7 +376,7 @@ finding 文字——使用者的下一步動作不同（前者新增段落，後
 #### Scenario: 前提未附驗證動作
 
 - **WHEN** 派工單含「已確認此模組的併發模型安全」但未附任何複查路徑
-- **THEN** 該派工單 SHALL NOT 送出，SHALL 補上驗證指令或改寫為線索
+- **THEN** 該派工單 SHALL NOT 送出，SHALL 補上驗證指令與輸出、改標為轉述或推論、或改寫為線索
 
 #### Scenario: 元件段落整段缺席
 
