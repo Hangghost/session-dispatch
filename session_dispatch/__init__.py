@@ -2,7 +2,7 @@
 
 公開介面刻意窄：規劃與收斂的判斷留給人（或指揮站 agent），本套件只提供
 deterministic 的那一半——plan 讀寫、完成訊號三態求值、ready 計算、派工單 lint、
-撞名檢查、dispatch 事實推導、以及 worker 容器的收尾狀態判定。
+撞名檢查、dispatch 事實推導、結果檔狀態判定、mission 進度彙總、以及 worker 容器的收尾狀態判定。
 """
 
 from session_dispatch.live_sessions import (
@@ -20,11 +20,14 @@ from session_dispatch.mission_plan import (
     HOME_ENV_VAR,
     NODE_SHAPES,
     NODE_STATUSES,
+    PROGRESS_STATES,
     SIGNAL_STATES,
     TEARDOWN_STATES,
     DispatchPlan,
     Mission,
     MissionNode,
+    MissionProgress,
+    NodeProgress,
     SignalOutcome,
     WorkerTeardownPlan,
     brief_path,
@@ -35,6 +38,7 @@ from session_dispatch.mission_plan import (
     main_checkout_root,
     mission_home,
     mission_path,
+    mission_progress,
     plan_worker_teardown,
     read_mission,
     ready_nodes,
@@ -44,6 +48,12 @@ from session_dispatch.mission_plan import (
     write_brief,
     write_mission,
 )
+from session_dispatch.result_file import (
+    RESULT_STATUSES,
+    ResultStatus,
+    parse_result_status,
+    read_result_status,
+)
 
 __all__ = [
     "HOME_ENV_VAR",
@@ -51,8 +61,13 @@ __all__ = [
     "LiveSession",
     "Mission",
     "MissionNode",
+    "MissionProgress",
     "NODE_SHAPES",
     "NODE_STATUSES",
+    "NodeProgress",
+    "PROGRESS_STATES",
+    "RESULT_STATUSES",
+    "ResultStatus",
     "SIGNAL_STATES",
     "TEARDOWN_STATES",
     "SessionRoster",
@@ -69,9 +84,12 @@ __all__ = [
     "main_checkout_root",
     "mission_home",
     "mission_path",
+    "mission_progress",
     "name_is_taken",
+    "parse_result_status",
     "plan_worker_teardown",
     "read_mission",
+    "read_result_status",
     "ready_nodes",
     "self_session_id",
     "sessions_holding",
@@ -83,4 +101,4 @@ __all__ = [
     "write_mission",
 ]
 
-__version__ = "0.2.1"
+__version__ = "0.3.0"

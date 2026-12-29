@@ -1,6 +1,6 @@
 # 決策記錄
 
-這份文件是 session-dispatch 成形時被正面否決的替代方案與其理由——SKILL.md §8 只放指針，
+這份文件是 session-dispatch 成形時被正面否決的替代方案與其理由——mission-workflow.md §8 只放指針，
 這裡是「有人問起才需要展開」的那一層。
 
 ### 為什麼不用官方 agent teams

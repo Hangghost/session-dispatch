@@ -138,7 +138,7 @@ worker 靠 `--add-dir <指揮站主 checkout>` 讀派工單（實測 0 失敗、
     # dp.container_name        你要建的容器名；worker 自建時為空
     # dp.container_from_worker True ⇒ 派工單第一個動作 SHALL 是 EnterWorktree
 
-它**刻意不回傳 CLI 字串**。旗標形狀是 CLI 的非正式契約、會隨版本漂移，其 SSOT 是 SKILL.md §4；
+它**刻意不回傳 CLI 字串**。旗標形狀是 CLI 的非正式契約、會隨版本漂移，其 SSOT 是 mission-workflow.md §4；
 複製進這層會讓同一件事有兩個真相層，而兩者會各自演化。它回答的是 repo 推導得出的**事實**，
 渲染成指令是你的事。
 

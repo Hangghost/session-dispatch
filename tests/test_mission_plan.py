@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -19,7 +20,7 @@ from session_dispatch import mission_plan as mp
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEMPLATE_PATH = REPO_ROOT / "references" / "brief.template.md"
-SKILL_PATH = REPO_ROOT / "SKILL.md"
+WORKFLOW_PATH = REPO_ROOT / "references" / "mission-workflow.md"
 
 
 def _node(nid: str = "a", **kw) -> mp.MissionNode:
@@ -27,7 +28,7 @@ def _node(nid: str = "a", **kw) -> mp.MissionNode:
         id=nid,
         session_name=f"m1-{nid}",
         brief_path=f"/tmp/{nid}.brief.md",
-        done_signal="true",
+        done_signal="exit 0",
         base_ref="main",
     )
     base.update(kw)
@@ -69,7 +70,7 @@ def test_base_ref_omission_explodes_at_construction():
     """
     with pytest.raises(ValueError, match="缺 base_ref"):
         mp.MissionNode(
-            id="a", session_name="x", brief_path="/tmp/x", done_signal="true"
+            id="a", session_name="x", brief_path="/tmp/x", done_signal="exit 0"
         )
 
 
@@ -270,11 +271,11 @@ def test_set_node_status_unknown_node_raises():
 
 
 def test_signal_exit_zero_is_done():
-    assert mp.evaluate_signal(_node(done_signal="true")).state == "done"
+    assert mp.evaluate_signal(_node(done_signal="exit 0")).state == "done"
 
 
 def test_signal_nonzero_is_pending():
-    out = mp.evaluate_signal(_node(done_signal="false"))
+    out = mp.evaluate_signal(_node(done_signal="exit 1"))
     assert out.state == "pending"
     assert out.is_done is False
 
@@ -389,7 +390,7 @@ def test_report_item_without_purpose_is_rejected():
 
 def test_premise_without_verification_command_is_rejected():
     bad = _GOOD_BRIEF.replace('   驗：`grep -n "Unread" path`\n', "")
-    assert any("驗證動作" in f for f in mp.lint_brief(bad))
+    assert any("證據等級" in f for f in mp.lint_brief(bad))
 
 
 def test_clue_section_without_not_an_instruction_marker_is_rejected():
@@ -420,8 +421,8 @@ def test_multiline_report_item_with_wrapped_purpose_passes():
 
 
 def _inline_template_from_skill() -> str:
-    """抽出 SKILL.md 內嵌的模板副本並去掉 4 空格縮排。"""
-    text = SKILL_PATH.read_text(encoding="utf-8")
+    """抽出 mission-workflow.md 內嵌的模板副本並去掉 4 空格縮排。"""
+    text = WORKFLOW_PATH.read_text(encoding="utf-8")
     body = text.split("<!-- BRIEF_TEMPLATE_BEGIN -->")[1].split(
         "<!-- BRIEF_TEMPLATE_END -->"
     )[0]
@@ -438,7 +439,7 @@ def test_canonical_template_passes_lint_verbatim():
 
 
 def test_skill_inline_template_matches_canonical_file():
-    """SKILL.md 的內嵌副本與 canonical 檔逐字相同——改一邊不改另一邊會紅燈。"""
+    """mission-workflow.md 的內嵌副本與 canonical 檔逐字相同——改一邊不改另一邊會紅燈。"""
     assert _inline_template_from_skill() == TEMPLATE_PATH.read_text(encoding="utf-8")
 
 
@@ -493,6 +494,7 @@ def test_absent_and_incomplete_sections_give_distinguishable_findings():
     assert absent_msg != incomplete_msg
 
 
+@pytest.mark.skipif(os.name == "nt", reason="範例用 POSIX 絕對路徑，在 Windows 上不算絕對路徑")
 def test_example_plan_actually_parses(monkeypatch, tmp_path):
     """範例檔 SHALL 能被 `read_mission()` 讀入。
 
@@ -535,7 +537,7 @@ def test_missing_workspace_repo_is_unavailable_not_pending(tmp_path):
     這是本工作流最貴的一種靜默失敗：一個永遠不會 fire 的訊號，長得跟一個仍在工作的
     worker 一模一樣，於是指揮站永遠等下去。
     """
-    node = _node("a", workspace_repo=str(tmp_path / "gone"), done_signal="false")
+    node = _node("a", workspace_repo=str(tmp_path / "gone"), done_signal="exit 1")
     out = mp.evaluate_signal(node)
 
     assert out.state == "unavailable"
@@ -546,7 +548,7 @@ def test_non_git_workspace_repo_is_unavailable(tmp_path):
     """路徑存在但不是 git repository，同樣是能力故障不是進度狀態。"""
     plain = tmp_path / "plain"
     plain.mkdir()
-    node = _node("a", workspace_repo=str(plain), done_signal="false")
+    node = _node("a", workspace_repo=str(plain), done_signal="exit 1")
 
     assert mp.evaluate_signal(node).state == "unavailable"
 
@@ -560,7 +562,7 @@ def test_unrunnable_exit_code_is_unavailable(tmp_path):
 
 def test_ordinary_nonzero_exit_stays_pending():
     """退出碼 1 與「檢查為否」同形，SHALL NOT 被升級——那是第三態的反向誤用。"""
-    assert mp.evaluate_signal(_node("a", done_signal="false")).state == "pending"
+    assert mp.evaluate_signal(_node("a", done_signal="exit 1")).state == "pending"
 
 
 def test_exclusive_checkout_gate_is_per_workspace_repo(tmp_path):
@@ -720,7 +722,7 @@ def test_shipped_example_covers_every_node_shape():
     """範例 SHALL 涵蓋四種形態，否則新增的欄位沒有任何示範，使用者只能讀 docstring。"""
     import json
 
-    raw = json.loads((REPO_ROOT / "examples" / "mission_plan.example.json").read_text())
+    raw = json.loads((REPO_ROOT / "examples" / "mission_plan.example.json").read_text(encoding="utf-8"))
     nodes = raw["nodes"]
 
     assert any(n["shape"] == "subagent" for n in nodes), "缺 subagent 節點示範"

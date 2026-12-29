@@ -41,10 +41,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
-from typing import Optional
+from typing import Iterable, Optional
+
+from session_dispatch.result_file import read_result_status
 
 #: 環境變數：覆寫 mission 目錄的錨點。未設定時錨定 main checkout 的 `.claude/missions/`。
 #:
@@ -68,8 +71,12 @@ NODE_STATUSES = ("pending", "dispatched", "done", "abandoned")
 #: ——實跑證明「agent 回報寫好了」與「寫在你以為的地方」是兩件事,該風險與形態無關。
 NODE_SHAPES = ("session", "subagent")
 
-#: 訊號求值的三態。`unavailable` 刻意與 `pending` 分離(見 module docstring 不變式 3)。
-SIGNAL_STATES = ("done", "pending", "unavailable")
+#: 訊號求值的結果。`unavailable` 刻意與 `pending` 分離(見 module docstring 不變式 3)。
+#: `blocked` 只來自宣告 `result_file` 的節點:退出碼表達不了「停下來等決定」,第一行狀態可以。
+SIGNAL_STATES = ("done", "pending", "blocked", "unavailable")
+
+#: mission 彙總的三態。`attention` 表示「等下去沒有用,要有人動手」。
+PROGRESS_STATES = ("done", "pending", "attention")
 
 #: worker 容器處置的三態。與 `SIGNAL_STATES` **刻意分開宣告**:兩者的 `unavailable` 語意
 #: 相同(「查不到」不是「沒做完」),但另外兩態問的是不同的問題——訊號問「工作做完了嗎」,
@@ -106,6 +113,8 @@ def main_checkout_root(start: Optional[Path] = None) -> Path:
             cwd=str(base),
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
@@ -251,6 +260,11 @@ class MissionNode:
     - `base_ref` 隨之解讀為**該 repo 內**的 ref,不是指揮站 repo 的 ref。
     - 其 `done_signal` SHALL 為 git artifact 形態(見 `worker_output_dir()` 的拒答理由)。
 
+    `result_file` 是 `done_signal` 的替代寫法,兩者**擇一**:填結果檔的絕對路徑,以其第一行
+    ``status: done`` / ``status: blocked`` 判定(見 `result_file` 模組)。它不經 shell,所以在
+    Windows 上也成立,並且分得出「做完」與「停下來等決定」。兩個都填會在建構期就炸:兩個權威
+    不一致時沒有誰對誰錯可言。
+
     `work_branch` 是**指揮站指定給 worker 的工作分支名**,空字串＝未指定。它是收尾階段
     定位容器的錨點(見 `plan_worker_teardown()`),存在理由是**分支名不能從 `done_signal`
     反解**:那是一條自由格式 shell 指令,``git log --oneline <branch> | grep -q <marker>``
@@ -271,6 +285,7 @@ class MissionNode:
     shape: str = "session"
     workspace_repo: str = ""
     work_branch: str = ""
+    result_file: str = ""
 
     def __post_init__(self) -> None:
         if self.status not in NODE_STATUSES:
@@ -289,11 +304,22 @@ class MissionNode:
                 "相對路徑的解析基準是 process cwd，而 cwd 在 long-running agent session 中"
                 "會跨 tool call 改變——同一個宣告會在不同時刻指向不同 repo，三者外觀相同。"
             )
+        result = self.result_file.strip()
+        if result and not Path(result).is_absolute():
+            raise ValueError(
+                f"節點 {self.id!r} 的 result_file 需為絕對路徑，得到 {self.result_file!r}。"
+                "理由同 workspace_repo：cwd 會跨 tool call 改變。"
+            )
+        if result and self.done_signal.strip():
+            raise ValueError(
+                f"節點 {self.id!r} 同時宣告了 done_signal 與 result_file，只能擇一。"
+                "完成判定只能有一個權威。"
+            )
         if self.shape != "session":
             return
-        if not self.done_signal.strip():
+        if not self.done_signal.strip() and not result:
             raise ValueError(
-                f"節點 {self.id!r} 缺 done_signal。無法用一行指令描述「怎樣算做完」"
+                f"節點 {self.id!r} 缺 done_signal（或 result_file）。無法用一行指令描述「怎樣算做完」"
                 "代表任務定義尚未收斂，此時該繼續討論而非派工。"
             )
         if not self.base_ref.strip():
@@ -321,7 +347,7 @@ class Mission:
 class SignalOutcome:
     """單一節點的訊號求值結果。
 
-    `state` 為 `done` / `pending` / `unavailable` 三態之一。**呈現層 SHALL NOT 把
+    `state` 為 `SIGNAL_STATES` 之一。**呈現層 SHALL NOT 把
     `unavailable` 併入任一側**：把「指令跑不起來」渲染成「還沒做完」會讓一個壞掉的
     訊號看起來像一個仍在進行的節點,指揮站因此永遠等下去。
     """
@@ -438,7 +464,7 @@ class DispatchPlan:
     把那條連結變成可計算的東西。
 
     **刻意不含 CLI 指令字串。** 旗標形狀是外部工具的非正式契約(會隨版本漂移),其 SSOT 是
-    `SKILL.md`;複製進本層會讓同一件事有兩個真相層,而兩者會各自演化。本層回答的是**repo
+    `references/mission-workflow.md`;複製進本層會讓同一件事有兩個真相層,而兩者會各自演化。本層回答的是**repo
     推導得出的事實**,渲染成指令由上層負責。
 
     `container_from_worker` 為真時,指揮站 SHALL NOT 推導容器路徑(見 `worker_output_dir()`),
@@ -458,6 +484,9 @@ class DispatchPlan:
     #: 指揮站要建立的容器名；由 worker 自建時為空字串。
     container_name: str
     container_from_worker: bool
+    #: 派出前結果檔就已經存在。為真時 SHALL NOT 派出:那是上一輪的檔案,會讓節點一派出就被
+    #: 判成完成。先把舊檔改名留存。
+    stale_result: bool = False
 
 
 def dispatch_plan(
@@ -486,6 +515,8 @@ def dispatch_plan(
     brief = brief_path(mission_id, node.id, repo)
     station_root = main_checkout_root(repo)
     name = (container_name or "").strip()
+    result = node.result_file.strip()
+    stale = bool(result) and Path(result).exists()
     if workspace:
         return DispatchPlan(
             node_id=node.id,
@@ -494,6 +525,7 @@ def dispatch_plan(
             brief_abs=brief,
             container_name=name,
             container_from_worker=not name,
+            stale_result=stale,
         )
     return DispatchPlan(
         node_id=node.id,
@@ -502,6 +534,7 @@ def dispatch_plan(
         brief_abs=brief,
         container_name=name or node.session_name.strip(),
         container_from_worker=False,
+        stale_result=stale,
     )
 
 
@@ -558,6 +591,8 @@ def _teardown_git(repo: str, *args: str) -> tuple[int, str]:
             ["git", "-C", repo, *args],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_SIGNAL_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.SubprocessError):
@@ -855,6 +890,8 @@ def _repo_unreachable_reason(path: str) -> Optional[str]:
             ["git", "-C", str(target), "rev-parse", "--git-dir"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_SIGNAL_TIMEOUT_SECONDS,
         ).returncode
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -862,8 +899,47 @@ def _repo_unreachable_reason(path: str) -> Optional[str]:
     return None if rc == 0 else f"workspace_repo 不是 git repository：{path}"
 
 
+#: `cmd.exe` 的內建指令(不會出現在 PATH 上)。只列訊號裡可能用到的。
+_CMD_BUILTINS = frozenset(
+    "cd chdir cmd copy del dir echo exit for goto if mkdir move rem ren set type ver vol".split()
+)
+
+
+def _missing_windows_commands(signal: str) -> list[str]:
+    """找出訊號裡 `cmd.exe` 執行不了的指令名稱。
+
+    `cmd.exe` 對找不到的指令回退出碼 1,與「檢查為否」同形,`_UNRUNNABLE_EXIT_CODES` 認不出來。
+    不處理的話,寫給 bash 的 ``test -f x`` 在 Windows 上會永遠顯示「還在做」。
+
+    只切管線與串接(`|`、`&`、`&&`、`||`),且只認雙引號——`cmd.exe` 不把單引號當引號。
+    """
+    segments, buf, quoted = [], [], False
+    for ch in signal:
+        if ch == '"':
+            quoted = not quoted
+        if ch in "|&" and not quoted:
+            segments.append("".join(buf))
+            buf = []
+        else:
+            buf.append(ch)
+    segments.append("".join(buf))
+
+    missing = []
+    for segment in segments:
+        text = segment.strip().lstrip("(@").strip()
+        if not text:
+            continue
+        word = text[1:].split('"', 1)[0] if text.startswith('"') else text.split()[0]
+        if word.lower() in _CMD_BUILTINS or shutil.which(word):
+            continue
+        missing.append(word)
+    return missing
+
+
 def evaluate_signal(node: MissionNode, cwd: Optional[Path] = None) -> SignalOutcome:
-    """執行節點的 `done_signal`，以三態回報。
+    """求值節點的完成訊號。宣告 `result_file` 時讀該檔第一行，否則執行 `done_signal`。
+
+    以下說明 `done_signal` 路徑。
 
     退出碼 0 → ``done``；非零 → ``pending``；**指令本身跑不起來**（逾時、OSError、
     退出碼 126/127）→ ``unavailable`` 並附原因。第三態是本函式存在的主要理由:一條壞掉
@@ -895,7 +971,8 @@ def evaluate_signal(node: MissionNode, cwd: Optional[Path] = None) -> SignalOutc
     並回 `pending` 而非 `unavailable`:訊號不存在是形態的正常結果(subagent 節點),
     不是壞掉的訊號。
     """
-    if not node.done_signal.strip():
+    result_file = node.result_file.strip()
+    if not result_file and not node.done_signal.strip():
         return SignalOutcome(
             node.id, "pending", f"節點未宣告 done_signal（shape={node.shape}）"
         )
@@ -907,6 +984,9 @@ def evaluate_signal(node: MissionNode, cwd: Optional[Path] = None) -> SignalOutc
         run_cwd: Optional[str] = workspace
     else:
         run_cwd = str(cwd) if cwd else None
+    if result_file:
+        status = read_result_status(result_file)
+        return SignalOutcome(node.id, status.state, status.detail)
     try:
         result = subprocess.run(
             node.done_signal,
@@ -914,6 +994,8 @@ def evaluate_signal(node: MissionNode, cwd: Optional[Path] = None) -> SignalOutc
             cwd=run_cwd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_SIGNAL_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
@@ -932,6 +1014,14 @@ def evaluate_signal(node: MissionNode, cwd: Optional[Path] = None) -> SignalOutc
             "unavailable",
             f"done_signal 跑不起來（exit {result.returncode}）：{detail}",
         )
+    if os.name == "nt":
+        missing = _missing_windows_commands(node.done_signal)
+        if missing:
+            return SignalOutcome(
+                node.id,
+                "unavailable",
+                f"cmd.exe 找不到 {', '.join(missing)}；在 Windows 上改用 result_file",
+            )
     return SignalOutcome(node.id, "pending", detail)
 
 
@@ -1004,6 +1094,67 @@ def ready_nodes(
     return gated
 
 
+@dataclass(frozen=True)
+class NodeProgress:
+    """單一節點在彙總中的樣子。
+
+    `state` 是 `SIGNAL_STATES` 加上三個只在彙總層才有意義的值：``ready``（前置都完成、可以
+    派出）、``waiting``（前置還沒完成）、``abandoned``。
+    """
+
+    node_id: str
+    state: str
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class MissionProgress:
+    """整份 mission 的彙總；`state` 為 `PROGRESS_STATES` 之一。"""
+
+    mission_id: str
+    state: str
+    nodes: tuple[NodeProgress, ...] = ()
+
+
+def summarize_states(states: Iterable[str]) -> str:
+    """把多個節點狀態收成一個 `PROGRESS_STATES`。
+
+    順序是刻意的：只要有一個需要處理，就不該因為其他節點還在跑而繼續安靜地等。
+    全部都在等前置、卻沒有任何節點在跑時也是 `attention`——那是永遠不會自己解開的狀態。
+    """
+    seen = set(states) - {"abandoned"}
+    if seen & {"blocked", "unavailable", "ready"}:
+        return "attention"
+    if "pending" in seen:
+        return "pending"
+    if "waiting" in seen:
+        return "attention"
+    return "done"
+
+
+def mission_progress(mission: Mission, cwd: Optional[Path] = None) -> MissionProgress:
+    """求值所有節點並彙總。唯讀，不更新 plan。
+
+    節點要先以 `set_node_status(…, "dispatched")` 標記為已派出，才會顯示為進行中；否則會一直
+    列在 ``ready``。漏標看得見，比默默當成進行中安全。
+    """
+    outcomes = evaluate_all(mission, cwd)
+    ready = {n.id for n in ready_nodes(mission, outcomes)}
+    rows = []
+    for node in mission.nodes:
+        outcome = outcomes[node.id]
+        state, detail = outcome.state, outcome.detail
+        if node.status == "abandoned":
+            state, detail = "abandoned", ""
+        elif node.status == "pending" and state == "pending":
+            state = "ready" if node.id in ready else "waiting"
+            detail = f"前置：{', '.join(node.depends_on)}" if node.depends_on else ""
+        rows.append(NodeProgress(node.id, state, detail))
+    return MissionProgress(
+        mission.mission_id, summarize_states(r.state for r in rows), tuple(rows)
+    )
+
+
 def unavailable_signals(outcomes: dict[str, SignalOutcome]) -> list[SignalOutcome]:
     """挑出求值失敗的節點，供呈現層單獨列出（SHALL NOT 併入「未完成」）。"""
     return [o for o in outcomes.values() if o.state == "unavailable"]
@@ -1024,7 +1175,7 @@ def lint_brief(text: str) -> list[str]:
 
     ## 這個 lint 抓得到什麼、抓不到什麼
 
-    抓得到:**結構性遺漏**——五個元件任一段整段缺席、有驗證段但沒有驗證指令、線索段
+    抓得到:**結構性遺漏**——五個元件任一段整段缺席、前提條目沒標證據等級、線索段
     沒標示「不是指令」、回報項沒寫用途、缺邊界段、缺完成訊號段。
 
     「整段缺席」與「段落存在但內容缺項」給**不同的 finding 文字**,因為使用者的下一步
@@ -1037,7 +1188,7 @@ def lint_brief(text: str) -> list[str]:
     驗證「有沒有」,不驗證「對不對」。
 
     所以本函式 SHALL NOT 被當成派工單品質的充分條件。它存在的價值是把最常見的失效
-    形態(整段忘了寫)從「靠自律」變成「會紅燈」,而不是取代 SKILL.md 的檢查表。
+    形態(整段忘了寫)從「靠自律」變成「會紅燈」,而不是取代 mission-workflow.md 的檢查表。
 
     段落標記語法不影響判定,見 `_section_title()`。
     """
@@ -1050,11 +1201,14 @@ def lint_brief(text: str) -> list[str]:
             "元件 1：缺「已查證的前提」段——要下游採信的斷言需逐條列出並各附一條複查"
             "指令；本次若確實沒有預查證的前提，仍需顯式寫明，別留白讓下游自己猜"
         )
-    elif "驗：" not in premise and "驗:" not in premise:
-        findings.append(
-            "元件 1：有「已查證的前提」段但無驗證動作（每條斷言需附一條複查指令，"
-            "格式如 `驗：<command>`）——沒有驗證路徑的前提，下游只能整段盲信或整段重查"
-        )
+    else:
+        for item in _premise_items(premise):
+            if not _EVIDENCE_RE.search(item):
+                head = " ".join(item.split())[:40]
+                findings.append(
+                    f"元件 1：前提未標證據等級 → {head}…（每條需標其一：實跑 `驗：<指令>` → 輸出、"
+                    "讀碼 `檔名:行號`、`[轉述：出處]`、`[推論]`）"
+                )
 
     clue = _find_section(sections, ("線索",))
     if clue is None:
@@ -1088,6 +1242,27 @@ def lint_brief(text: str) -> list[str]:
                 )
 
     return findings
+
+
+#: 前提條目的證據等級標記,認其一即可:實跑(``驗：`` 或 ``→``)、讀碼(``檔名:行號``)、
+#: ``[轉述：…]``、``[推論]``。只寫「實跑」兩個字不算——沒貼輸出的「實跑」跟沒跑過同形。
+#: 冒號前要像路徑(含 ``.`` 或 ``/``),以免把 ``10:30`` 當成讀碼。
+#: 這是形狀判定:標記齊全不代表等級標得誠實。
+_EVIDENCE_RE = re.compile(r"驗[：:]|→|\[轉述|\[推論|[\w.-]*[./][\w./-]*`?:\d+")
+
+
+def _premise_items(section: str) -> list[str]:
+    """把前提段切成條目(``- ``、``* `` 或 ``1. `` 起,縮排續行併入上一條)。
+
+    沒有任何條目時回空 list:「本次沒有預查證的前提」這種散文不該被要求標證據。
+    """
+    items: list[str] = []
+    for line in section.splitlines():
+        if re.match(r"^(?:[-*] +|\d+\. +|\d+、 *)\S", line):
+            items.append(line)
+        elif items and line[:1] in (" ", "\t"):
+            items[-1] += "\n" + line
+    return items
 
 
 def _section_title(line: str) -> Optional[str]:
