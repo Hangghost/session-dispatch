@@ -16,6 +16,10 @@ description: >
 以下指令的 `<skill>` 是本檔所在的資料夾，`python` 換成這台能用的 Python 3.9 以上。都在使用者的
 專案資料夾執行，不用安裝任何東西。
 
+Windows 上的 `python` 可能只是 Microsoft Store 的空殼（執行後沒有輸出、退出碼 49 或 9009）。依序改試
+`py -3`、專案的 `.venv\Scripts\python.exe`、`uv python find` 找到的路徑，找到後整個流程都用同一個。
+都沒有就告訴使用者需要 Python，不要自己安裝。
+
 ## 1. 決定切幾份
 
 - 預設一份。只有各份互不需要對方的內容，而且每份都夠大，才切開同時做。

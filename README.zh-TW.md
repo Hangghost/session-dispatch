@@ -134,7 +134,23 @@ worker 的 worktree 不會因為 session 停掉就被回收。清理會在**兩�
 
 ## 安裝方式
 
-Skill 的核心指令與邏輯定義在 `SKILL.md`，安裝方式取決於你使用的 Agent 工具：
+最簡單的方式是直接請 Claude Code 安裝，任何作業系統與終端機都適用：
+
+> 把 https://github.com/Hangghost/session-dispatch clone 到我的 Claude Code 使用者設定目錄底下的 `skills/session-dispatch`，完成後確認 `SKILL.md` 在裡面。
+
+或自己執行：
+
+| 終端機 | 指令 |
+|---|---|
+| macOS、Linux | `git clone https://github.com/Hangghost/session-dispatch ~/.claude/skills/session-dispatch` |
+| Windows PowerShell | `git clone https://github.com/Hangghost/session-dispatch "$env:USERPROFILE\.claude\skills\session-dispatch"` |
+| Windows cmd | `git clone https://github.com/Hangghost/session-dispatch "%USERPROFILE%\.claude\skills\session-dispatch"` |
+
+有設定 `CLAUDE_CONFIG_DIR` 的話，改放到那個資料夾底下的 `skills`。
+
+**裝完重開 Claude Code，輸入 `/session-dispatch`，選單裡要看得到它。** 看不到時不會有錯誤訊息：叫它派工，它會默默改用內建的子代理。
+
+Clone 在別的位置，或使用其他 Agent 時：
 
 ```bash
 # Claude Code — 建立 symlink 到 ~/.claude/skills/

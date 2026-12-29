@@ -178,7 +178,25 @@ wrong.
 
 ## Install
 
-The skill itself is `SKILL.md`; installation depends on your agent:
+The easiest way, on any OS and shell, is to ask Claude Code:
+
+> Clone https://github.com/Hangghost/session-dispatch into the `skills/session-dispatch`
+> folder of my Claude Code user config directory, then confirm `SKILL.md` is there.
+
+Or run it yourself:
+
+| Shell | Command |
+|---|---|
+| macOS, Linux | `git clone https://github.com/Hangghost/session-dispatch ~/.claude/skills/session-dispatch` |
+| Windows PowerShell | `git clone https://github.com/Hangghost/session-dispatch "$env:USERPROFILE\.claude\skills\session-dispatch"` |
+| Windows cmd | `git clone https://github.com/Hangghost/session-dispatch "%USERPROFILE%\.claude\skills\session-dispatch"` |
+
+If you set `CLAUDE_CONFIG_DIR`, use `skills` inside that folder instead.
+
+**Then restart Claude Code and type `/session-dispatch`. It must show up in the menu.** If it
+doesn't, nothing fails visibly: asking to dispatch quietly falls back to built-in subagents.
+
+Working from a clone elsewhere, or using another agent:
 
 ```bash
 # Claude Code — symlink into ~/.claude/skills/

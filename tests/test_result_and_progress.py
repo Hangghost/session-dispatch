@@ -303,6 +303,6 @@ def test_skill_entry_stays_small_and_points_at_real_files():
     import re
 
     text = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    assert len(text.splitlines()) <= 120
+    assert len(text.splitlines()) <= 130
     for rel in set(re.findall(r"`((?:references/)[\w.-]+\.md|SPEC\.md)`", text)):
         assert (REPO_ROOT / rel).exists(), rel
