@@ -14,6 +14,10 @@ problems that start *after* that:
 
 ## What using it looks like
 
+![Demo: one request in Claude Code launches two background sessions, waits for both, checks the files, closes the sessions and reports back](docs/demo.gif)
+
+<sub>A real run on Windows, edited down to key moments with some text masked. Captions in Chinese and English.</sub>
+
 Tell your agent *"dispatch the slides to another session"*. It writes the brief, shows you
 the batch once, launches the background session, waits, checks the output, and reports
 back. You don't open tabs or paste anything.
