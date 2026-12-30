@@ -14,6 +14,10 @@ problems that start *after* that:
 
 ## What using it looks like
 
+![Animation: one request launches two background sessions, both finish with a result file, the outputs are checked before reporting back, and a stuck session says why](docs/demo.gif)
+
+<sub>Animated illustration with Chinese and English captions. The terminal text is condensed from real runs.</sub>
+
 Tell your agent *"dispatch the slides to another session"*. It writes the brief, shows you
 the batch once, launches the background session, waits, checks the output, and reports
 back. You don't open tabs or paste anything.
